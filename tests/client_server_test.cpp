@@ -495,6 +495,24 @@ void peak_256_clients_and_slot_reuse(TestRunner& tr) {
     tr.expect(harness.error_count() == 0, with_error("server reported error during peak test: ", harness.error()));
 }
 
+/// \brief Checks that an idle worker never needs an initial config to stop.
+void stop_before_first_config(TestRunner& tr) {
+    SimpleNamedPipe::NamedPipeServer server;
+    server.start(true);
+    // Allow the worker to enter the initial wait, which has no event callback.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto done = std::async(std::launch::async, [&] { server.stop(); });
+    const bool joined = done.wait_for(kDefaultWait) == std::future_status::ready;
+    if (!joined) {
+        // Release a regressed worker so the remaining scenarios still run.
+        server.set_config(SimpleNamedPipe::ServerConfig(make_test_pipe_name("rescue"), 128, 50));
+    }
+    done.get();
+    tr.expect(joined, "stopping an idle worker required a configuration");
+    server.stop();
+    tr.expect(!server.is_running(), "server still running after repeated stop");
+}
+
 /// \brief Checks that stop and restart can join a worker waiting for new configuration.
 void join_after_failed_start(TestRunner& tr, bool restart) {
     std::promise<void> failed;
@@ -554,6 +572,7 @@ int main() {
     runner.run("churn_clients", churn_clients);
     runner.run("peak_256_clients_and_slot_reuse", peak_256_clients_and_slot_reuse);
     runner.run("invalid_utf8_pipe_name_fails", invalid_utf8_pipe_name_fails);
+    runner.run("stop_before_first_config", stop_before_first_config);
     runner.run("stop_after_failed_start", [](TestRunner& tr) { join_after_failed_start(tr, false); });
     runner.run("restart_after_failed_start", [](TestRunner& tr) { join_after_failed_start(tr, true); });
 

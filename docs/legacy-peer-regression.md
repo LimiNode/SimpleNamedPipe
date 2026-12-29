@@ -28,10 +28,14 @@ interval, broker semantics, retry behavior or public API.
 
 ## Verification
 
-Build with `SIMPLE_NAMED_PIPE_BUILD_TESTS=ON`. Run `legacy_peer_test` and the
-existing eight `client_server_test` scenarios. The audited target always builds
+Build with `SIMPLE_NAMED_PIPE_BUILD_TESTS=ON`. Run `legacy_peer_test` and all
+`client_server_test` scenarios. The audited target always builds
 header-only so the wrappers observe the implementation; the existing suite
 also exercises the separately compiled server when static mode is enabled.
+
+The client/server suite also covers stopping an asynchronous worker before
+its first configuration, stopping after failed initialization and restarting
+with a valid configuration. These checks do not cover blocking `start(false)`.
 
 The focused test checks initial balance/connection frames, 30 heartbeat replies,
 120 distinct burst messages, three client-initiated disconnects/reconnects,
