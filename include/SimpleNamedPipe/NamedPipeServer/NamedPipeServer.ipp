@@ -59,15 +59,26 @@ namespace SimpleNamedPipe {
         return m_config;
     }
 
+    SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::request_stop_locked() {
+        {
+            // After a failed init the worker waits for configuration, not IOCP.
+            // Serialize the predicate change with entry into that wait.
+            std::lock_guard<std::mutex> lock(m_config_mutex);
+            m_is_stop_server = true;
+        }
+        m_config_cv.notify_one();
+
+        if (m_is_running.load(std::memory_order_acquire)) {
+            if (HANDLE port = m_completion_port.load(std::memory_order_acquire)) {
+                PostQueuedCompletionStatus(port, 0, CMD_TYPE_STOP, nullptr);
+            }
+        }
+    }
+
     SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::start(bool run_async) {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_server_thread.joinable()) {
-            m_is_stop_server = true;
-
-            HANDLE completion_port = m_completion_port.load(std::memory_order_acquire);
-            if (m_is_running.load(std::memory_order_acquire) && completion_port) {
-                PostQueuedCompletionStatus(completion_port, 0, CMD_TYPE_STOP, nullptr);
-            }
+            request_stop_locked();
             m_server_thread.join();
         }
         m_is_stop_server = false;
@@ -81,13 +92,7 @@ namespace SimpleNamedPipe {
     SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::stop() {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_is_stop_server) return;
-        m_is_stop_server = true;
-
-        HANDLE completion_port = m_completion_port.load(std::memory_order_acquire);
-        if (m_is_running.load(std::memory_order_acquire) && completion_port) {
-            PostQueuedCompletionStatus(completion_port, 0, CMD_TYPE_STOP, nullptr);
-        }
-
+        request_stop_locked();
         if (m_server_thread.joinable()) {
             m_server_thread.join();
         }
