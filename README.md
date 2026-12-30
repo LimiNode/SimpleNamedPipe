@@ -20,6 +20,12 @@ For the documentation in Russian, see [README-RU.md](README-RU.md).
 
 ## Quick Start
 
+`start(false)` runs the server on the calling thread. Another thread can call
+`stop()` or restart the server; both wait for the previous loop to finish cleanup.
+Supply a fresh configuration with `set_config()` for a new run. Do not call
+`stop()` or `start()` from server callbacks. Join the caller-owned thread before
+destroying the server.
+
 ### Minimal server
 
 ```cpp

@@ -59,7 +59,8 @@ namespace SimpleNamedPipe {
         return m_config;
     }
 
-    SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::request_stop_locked() {
+    SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::stop_locked() {
+        if (m_is_stop_server) return;
         {
             // After a failed init the worker waits for configuration, not IOCP.
             // Serialize the predicate change with entry into that wait.
@@ -73,29 +74,32 @@ namespace SimpleNamedPipe {
                 PostQueuedCompletionStatus(port, 0, CMD_TYPE_STOP, nullptr);
             }
         }
+
+        if (m_server_thread.joinable()) {
+            m_server_thread.join();
+        } else {
+            // A caller-owned loop releases this mutex only after IOCP cleanup.
+            std::lock_guard<std::mutex> wait(m_blocking_loop_mutex);
+        }
     }
 
     SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::start(bool run_async) {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_server_thread.joinable()) {
-            request_stop_locked();
-            m_server_thread.join();
-        }
+        std::unique_lock<std::mutex> lock(m_mutex);
+        stop_locked();
         m_is_stop_server = false;
         if (run_async) {
             m_server_thread = std::thread(&NamedPipeServer::main_loop, this);
         } else {
+            // Publish ownership before another controller can request shutdown.
+            std::lock_guard<std::mutex> owner(m_blocking_loop_mutex);
+            lock.unlock();
             main_loop();
         }
     }
 
     SIMPLE_NAMED_PIPE_INLINE void NamedPipeServer::stop() {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_is_stop_server) return;
-        request_stop_locked();
-        if (m_server_thread.joinable()) {
-            m_server_thread.join();
-        }
+        stop_locked();
     }
 
     SIMPLE_NAMED_PIPE_INLINE bool NamedPipeServer::is_running() const {
