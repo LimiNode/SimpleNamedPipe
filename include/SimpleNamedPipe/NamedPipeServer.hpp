@@ -151,6 +151,8 @@ namespace SimpleNamedPipe {
         std::shared_ptr<ServerEventHandler> m_event_handler;
 
         // --- Internal logic ---
+        /// \brief Wake a worker waiting for configuration or IOCP. Caller holds m_mutex.
+        void request_stop_locked();
         size_t check_client_id(int client_id) const;
         bool check_write_limits(int client_id, const std::string& message, std::error_code& ec);
         void init(const ServerConfig& config);

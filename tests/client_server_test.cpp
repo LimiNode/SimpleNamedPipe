@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -494,6 +495,59 @@ void peak_256_clients_and_slot_reuse(TestRunner& tr) {
     tr.expect(harness.error_count() == 0, with_error("server reported error during peak test: ", harness.error()));
 }
 
+/// \brief Checks that an idle worker never needs an initial config to stop.
+void stop_before_first_config(TestRunner& tr) {
+    SimpleNamedPipe::NamedPipeServer server;
+    server.start(true);
+    // Allow the worker to enter the initial wait, which has no event callback.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto done = std::async(std::launch::async, [&] { server.stop(); });
+    const bool joined = done.wait_for(kDefaultWait) == std::future_status::ready;
+    if (!joined) {
+        // Release a regressed worker so the remaining scenarios still run.
+        server.set_config(SimpleNamedPipe::ServerConfig(make_test_pipe_name("rescue"), 128, 50));
+    }
+    done.get();
+    tr.expect(joined, "stopping an idle worker required a configuration");
+    server.stop();
+    tr.expect(!server.is_running(), "server still running after repeated stop");
+}
+
+/// \brief Checks that stop and restart can join a worker waiting for new configuration.
+void join_after_failed_start(TestRunner& tr, bool restart) {
+    std::promise<void> failed;
+    std::promise<void> started;
+    SimpleNamedPipe::NamedPipeServer server(
+        SimpleNamedPipe::ServerConfig(std::string(300, 'x'), 128, 50));
+    server.on_error = [&](const std::error_code&) { failed.set_value(); };
+    server.on_start = [&](const SimpleNamedPipe::ServerConfig&) { started.set_value(); };
+    server.start();
+    if (!tr.expect(failed.get_future().wait_for(kDefaultWait) == std::future_status::ready,
+                   "invalid pipe name did not trigger an async startup failure")) {
+        server.stop();
+        return;
+    }
+
+    // Let the worker return to its configuration wait after error delivery.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto done = std::async(std::launch::async, [&] {
+        if (restart) server.start();
+        else server.stop();
+    });
+    const SimpleNamedPipe::ServerConfig good(make_test_pipe_name("recovery"), 128, 50);
+    const bool joined = done.wait_for(kDefaultWait) == std::future_status::ready;
+    // Wake a broken implementation so the regression fails without wedging CI.
+    if (!joined) server.set_config(good);
+    done.get();
+    tr.expect(joined, "joining a failed worker required an unrelated configuration change");
+    if (restart) {
+        if (joined) server.set_config(good);
+        tr.expect(started.get_future().wait_for(kDefaultWait) == std::future_status::ready,
+                  "replacement worker did not accept a valid configuration");
+    }
+    server.stop();
+}
+
 void invalid_utf8_pipe_name_fails(TestRunner& tr) {
     const std::string invalid_name("\xC3\x28", 2);
     SimpleNamedPipe::NamedPipeClient client(
@@ -518,6 +572,9 @@ int main() {
     runner.run("churn_clients", churn_clients);
     runner.run("peak_256_clients_and_slot_reuse", peak_256_clients_and_slot_reuse);
     runner.run("invalid_utf8_pipe_name_fails", invalid_utf8_pipe_name_fails);
+    runner.run("stop_before_first_config", stop_before_first_config);
+    runner.run("stop_after_failed_start", [](TestRunner& tr) { join_after_failed_start(tr, false); });
+    runner.run("restart_after_failed_start", [](TestRunner& tr) { join_after_failed_start(tr, true); });
 
     if (runner.failures != 0) {
         std::cerr << runner.failures << " failure(s)\n";
