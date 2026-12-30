@@ -67,11 +67,13 @@ namespace SimpleNamedPipe {
         /// \return Copy of the configuration object.
         const ServerConfig get_config() const;
 
-        /// \brief Starts the server.
+        /// \brief Stops any previous loop, then starts the server.
         /// \param run_async Whether to run the server in a background thread.
+        /// \note With false, the caller owns the loop until an external stop or restart.
         void start(bool run_async = true);
 
-        /// \brief Stops the server and waits for the thread to finish.
+        /// \brief Stops the server and waits for loop cleanup in either mode.
+        /// \note Call start and stop outside server callbacks; neither can wait on its own loop.
         void stop();
 
         /// \brief Checks whether the server is currently running.
@@ -142,17 +144,18 @@ namespace SimpleNamedPipe {
 
         // --- Threading ---
         std::atomic<bool>  m_is_running{false};
-        std::atomic<bool>  m_is_stop_server{false};
+        std::atomic<bool>  m_is_stop_server{true};
         std::thread        m_server_thread;
         mutable std::mutex m_mutex;
+        std::mutex         m_blocking_loop_mutex;
         std::mutex         m_write_mutex;
 
         // --- Event handler ---
         std::shared_ptr<ServerEventHandler> m_event_handler;
 
         // --- Internal logic ---
-        /// \brief Wake a worker waiting for configuration or IOCP. Caller holds m_mutex.
-        void request_stop_locked();
+        /// \brief Wake the previous loop and wait for cleanup. Caller holds m_mutex.
+        void stop_locked();
         size_t check_client_id(int client_id) const;
         bool check_write_limits(int client_id, const std::string& message, std::error_code& ec);
         void init(const ServerConfig& config);

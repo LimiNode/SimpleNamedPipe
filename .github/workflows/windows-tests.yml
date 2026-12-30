@@ -24,7 +24,11 @@ jobs:
           -DSIMPLE_NAMED_PIPE_BUILD_EXAMPLES=OFF
 
       - name: Build
-        run: cmake --build build-${{ matrix.static }} --config Release --target client_server_test legacy_peer_test
+        run: cmake --build build-${{ matrix.static }} --config Release --target client_server_test legacy_peer_test blocking_server_test
+
+      - name: Run blocking server lifecycle regression
+        working-directory: build-${{ matrix.static }}
+        run: ctest -C Release -R "^blocking_server_test$" --no-tests=error --output-on-failure
 
       - name: Run client-server test
         shell: pwsh
